@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="service_desc">Notices when one of your chosen apps opens, so it can ask you to read an article aloud first. It does not read anything on your screen.</string>
+</resources>
