@@ -1,18 +1,22 @@
 package com.example.speaktounlock
 
-/** Compares what you said with the article, forgiving small speech-recognition mistakes. */
+/** Compares what you said with the excerpt, forgiving small speech-recognition mistakes. */
 object Matcher {
     const val PASS_RATIO = 0.85
 
+    /**
+     * Splits text into plain lowercase words. Words containing digits are dropped on purpose,
+     * because speech recognition writes numbers inconsistently ("twenty" vs "20").
+     */
     fun words(text: String): List<String> =
         text.lowercase()
             .replace(Regex("['’]"), "")
             .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
             .trim()
             .split(" ")
-            .filter { it.isNotEmpty() }
+            .filter { it.isNotEmpty() && it.none { c -> c.isDigit() } }
 
-    /** Share of article words that were spoken, in the right order (0.0 to 1.0). */
+    /** Share of excerpt words that were spoken, in the right order (0.0 to 1.0). */
     fun coverage(article: List<String>, spoken: List<String>): Double {
         if (article.isEmpty()) return 1.0
         val n = article.size

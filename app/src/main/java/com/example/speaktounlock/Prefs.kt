@@ -1,7 +1,6 @@
 package com.example.speaktounlock
 
 import android.content.Context
-import org.json.JSONArray
 
 /** All saved settings and the unlock timer live here. */
 class Prefs(ctx: Context) {
@@ -11,24 +10,6 @@ class Prefs(ctx: Context) {
         get() = sp.getStringSet("locked", emptySet()) ?: emptySet()
         set(value) {
             sp.edit().putStringSet("locked", HashSet(value)).apply()
-        }
-
-    var apiKey: String
-        get() = sp.getString("key", "") ?: ""
-        set(value) {
-            sp.edit().putString("key", value.trim()).apply()
-        }
-
-    var topics: String
-        get() = sp.getString("topics", "space, history, science, health") ?: ""
-        set(value) {
-            sp.edit().putString("topics", value).apply()
-        }
-
-    var lastError: String
-        get() = sp.getString("err", "") ?: ""
-        set(value) {
-            sp.edit().putString("err", value).apply()
         }
 
     var unlockedUntil: Long
@@ -43,39 +24,36 @@ class Prefs(ctx: Context) {
         unlockedUntil = System.currentTimeMillis() + ms
     }
 
-    fun pickTopic(): String =
-        topics.split(",").map { it.trim() }.filter { it.isNotEmpty() }.randomOrNull()
-            ?: "an interesting fact about science"
+    // ---- the document you chose ----
 
-    // ---- small stock of ready-made AI articles, so the lock screen opens instantly ----
+    var docName: String
+        get() = sp.getString("docName", "") ?: ""
+        set(value) {
+            sp.edit().putString("docName", value).apply()
+        }
 
-    fun cachedCount(): Int = synchronized(LOCK) { loadCache().length() }
+    /** How many excerpts were cut from the document. */
+    var excerptCount: Int
+        get() = sp.getInt("excerptCount", 0)
+        set(value) {
+            sp.edit().putInt("excerptCount", value).apply()
+        }
 
-    fun addArticle(text: String) = synchronized(LOCK) {
-        val arr = loadCache()
-        arr.put(text)
-        sp.edit().putString("cache", arr.toString()).apply()
-    }
+    /** Which excerpt is next (used in "in order" mode). */
+    var excerptIndex: Int
+        get() = sp.getInt("excerptIndex", 0)
+        set(value) {
+            sp.edit().putInt("excerptIndex", value).apply()
+        }
 
-    fun takeArticle(): String? = synchronized(LOCK) {
-        val arr = loadCache()
-        if (arr.length() == 0) return null
-        val first = arr.getString(0)
-        val rest = JSONArray()
-        for (i in 1 until arr.length()) rest.put(arr.getString(i))
-        sp.edit().putString("cache", rest.toString()).apply()
-        first
-    }
-
-    private fun loadCache(): JSONArray =
-        try {
-            JSONArray(sp.getString("cache", "[]"))
-        } catch (e: Exception) {
-            JSONArray()
+    /** false = read the document in order, true = random excerpt each time. */
+    var randomOrder: Boolean
+        get() = sp.getBoolean("random", false)
+        set(value) {
+            sp.edit().putBoolean("random", value).apply()
         }
 
     companion object {
-        private val LOCK = Any()
         const val UNLOCK_MS = 12L * 60 * 60 * 1000
     }
 }

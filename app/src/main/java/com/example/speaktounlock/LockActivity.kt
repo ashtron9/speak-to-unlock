@@ -24,6 +24,7 @@ import android.widget.Toast
 /** The "read this aloud to unlock" screen. */
 class LockActivity : Activity() {
     private lateinit var prefs: Prefs
+    private lateinit var titleView: TextView
     private lateinit var articleView: TextView
     private lateinit var statusView: TextView
     private lateinit var bar: ProgressBar
@@ -31,6 +32,7 @@ class LockActivity : Activity() {
     private lateinit var emergencyBtn: Button
 
     private var target: String? = null
+    private var pick: DocRepo.Pick? = null
     private var articleWords: List<String> = emptyList()
     private val committed = ArrayList<String>()
     private var partial: List<String> = emptyList()
@@ -47,12 +49,18 @@ class LockActivity : Activity() {
         target = intent.getStringExtra(EXTRA_TARGET)
         buildUi()
 
-        articleView.text = "Getting your article..."
+        articleView.text = "Getting your excerpt..."
         startBtn.isEnabled = false
-        ArticleRepo.nextArticle(this) { text ->
-            if (isFinishing) return@nextArticle
-            articleView.text = text
-            articleWords = Matcher.words(text)
+        DocRepo.nextExcerpt(this) { p ->
+            if (isFinishing) return@nextExcerpt
+            pick = p
+            articleView.text = p.text
+            articleWords = Matcher.words(p.text)
+            if (p.index >= 0) {
+                titleView.text = "Read this aloud to unlock your apps for 12 hours\n(excerpt ${p.index + 1} of ${p.total})"
+            } else {
+                titleView.text = "Read this aloud to unlock your apps for 12 hours\n(sample text: choose a document in the app)"
+            }
             startBtn.isEnabled = true
         }
     }
@@ -68,12 +76,13 @@ class LockActivity : Activity() {
             setBackgroundColor(Color.parseColor("#101418"))
             setPadding(dp(20), dp(36), dp(20), dp(20))
         }
-        root.addView(TextView(this).apply {
+        titleView = TextView(this).apply {
             text = "Read this aloud to unlock your apps for 12 hours"
-            textSize = 20f
+            textSize = 18f
             setTextColor(Color.WHITE)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-        })
+        }
+        root.addView(titleView)
 
         articleView = TextView(this).apply {
             textSize = 20f
@@ -227,6 +236,7 @@ class LockActivity : Activity() {
         done = true
         stopListening()
         prefs.unlockFor(Prefs.UNLOCK_MS)
+        pick?.let { DocRepo.markRead(this, it) }
         Toast.makeText(this, "Unlocked for 12 hours", Toast.LENGTH_LONG).show()
         openTargetAndClose()
     }

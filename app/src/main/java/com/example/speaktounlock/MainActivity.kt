@@ -10,10 +10,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.text.InputType
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -21,12 +19,12 @@ import android.widget.Toast
 import java.text.DateFormat
 import java.util.Date
 
-/** Setup screen: permissions, which apps to lock, topics, and the AI key. */
+/** Setup screen: permissions, which apps to lock, and which document to read from. */
 class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var statusView: TextView
-    private lateinit var keyField: EditText
-    private lateinit var topicField: EditText
+    private lateinit var orderBtn: Button
+    private var importing = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,12 +37,24 @@ class MainActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(root) })
 
         root.addView(text("Speak to Unlock", 26f, bold = true))
-        root.addView(text("Locked apps open only after you read an article aloud. Then they stay open for 12 hours.", 15f))
+        root.addView(text("Locked apps open only after you read an excerpt from your document aloud. Then they stay open for 12 hours.", 15f))
 
         statusView = text("", 15f).apply { setPadding(0, dp(16), 0, dp(8)) }
         root.addView(statusView)
 
-        root.addView(text("Setup (do these once)", 18f, bold = true))
+        root.addView(text("Your document", 18f, bold = true))
+        root.addView(button("Choose document (PDF, Word, EPUB, TXT)") { pickDocument() })
+        orderBtn = button("") { toggleOrder() }
+        root.addView(orderBtn)
+        root.addView(button("Restart from the beginning") {
+            prefs.excerptIndex = 0
+            refreshStatus()
+        })
+
+        root.addView(text("Your apps", 18f, bold = true).apply { setPadding(0, dp(20), 0, 0) })
+        root.addView(button("Choose apps to lock") { chooseApps() })
+
+        root.addView(text("Setup (do these once)", 18f, bold = true).apply { setPadding(0, dp(20), 0, 0) })
         root.addView(button("1. Turn on Accessibility") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             Toast.makeText(this, "Find 'Speak to Unlock' and switch it on", Toast.LENGTH_LONG).show()
@@ -63,26 +73,6 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Set Speak to Unlock to 'Don't optimise' / 'Unrestricted'", Toast.LENGTH_LONG).show()
         })
 
-        root.addView(text("Your apps", 18f, bold = true).apply { setPadding(0, dp(20), 0, 0) })
-        root.addView(button("Choose apps to lock") { chooseApps() })
-
-        root.addView(text("Article topics (separate with commas)", 18f, bold = true).apply { setPadding(0, dp(20), 0, 0) })
-        topicField = EditText(this).apply {
-            setText(prefs.topics)
-            hint = "e.g. black holes, ancient Rome, nutrition"
-        }
-        root.addView(topicField)
-        root.addView(button("Add popular topics") { choosePresets() })
-
-        root.addView(text("AI key (Anthropic API key)", 18f, bold = true).apply { setPadding(0, dp(20), 0, 0) })
-        keyField = EditText(this).apply {
-            setText(prefs.apiKey)
-            hint = "sk-ant-..."
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-        root.addView(keyField)
-        root.addView(button("Save and test AI") { saveAndTestAi() })
-
         root.addView(text("Testing", 18f, bold = true).apply { setPadding(0, dp(20), 0, 0) })
         root.addView(button("Preview lock screen") {
             startActivity(Intent(this, LockActivity::class.java))
@@ -96,34 +86,79 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refreshStatus()
-        ArticleRepo.refill(this)
     }
 
-    override fun onPause() {
-        super.onPause()
-        saveFields()
+    // ---------------- document ----------------
+
+    private fun pickDocument() {
+        if (importing) return
+        val mimes = arrayOf(
+            "application/pdf",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/epub+zip",
+            "text/plain"
+        )
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+            .putExtra(Intent.EXTRA_MIME_TYPES, mimes)
+        startActivityForResult(intent, REQ_DOC)
     }
 
-    private fun saveFields() {
-        prefs.topics = topicField.text.toString()
-        prefs.apiKey = keyField.text.toString()
+    @Deprecated("Simple result handling is enough here")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_DOC || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        importing = true
+        statusView.text = "Reading your document... big PDFs can take a minute."
+        val main = Handler(Looper.getMainLooper())
+        val app = applicationContext
+        Thread {
+            var message: String
+            try {
+                val n = DocRepo.import(app, uri)
+                message = "Done. Cut your document into $n excerpts."
+            } catch (e: DocRepo.ImportException) {
+                message = e.message ?: "Could not read that file."
+            } catch (e: Throwable) {
+                message = "Could not read that file (${e.javaClass.simpleName})."
+            }
+            main.post {
+                importing = false
+                refreshStatus()
+                AlertDialog.Builder(this).setMessage(message).setPositiveButton("OK", null).show()
+            }
+        }.start()
     }
+
+    private fun toggleOrder() {
+        prefs.randomOrder = !prefs.randomOrder
+        refreshStatus()
+    }
+
+    // ---------------- status ----------------
 
     private fun refreshStatus() {
+        if (importing) return
         fun tick(ok: Boolean) = if (ok) "ON " else "OFF"
         val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val unlock = if (prefs.isUnlocked())
             "Apps unlocked until " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
                 .format(Date(prefs.unlockedUntil))
         else "Apps are LOCKED"
+        val doc = if (prefs.excerptCount > 0)
+            "Document: ${prefs.docName}\n${prefs.excerptCount} excerpts, next is number ${prefs.excerptIndex % prefs.excerptCount + 1}"
+        else "Document: none chosen yet (sample text is used)"
         statusView.text = buildString {
+            appendLine(doc)
             appendLine("Accessibility: ${tick(accessibilityOn())}")
             appendLine("Display over apps: ${tick(Settings.canDrawOverlays(this@MainActivity))}")
             appendLine("Microphone: ${tick(mic)}")
             appendLine("Locked apps chosen: ${prefs.lockedApps.size}")
-            appendLine("AI articles ready: ${prefs.cachedCount()}")
             append(unlock)
         }
+        orderBtn.text = if (prefs.randomOrder) "Order: random (tap to read in order)" else "Order: in order (tap for random)"
     }
 
     private fun accessibilityOn(): Boolean {
@@ -160,50 +195,6 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun choosePresets() {
-        val presets = arrayOf(
-            "space", "history", "science", "health", "nature", "animals", "technology",
-            "psychology", "money and business", "geography", "inventions", "food", "sports"
-        )
-        val current = topicField.text.toString().split(",").map { it.trim().lowercase() }.toSet()
-        val checked = BooleanArray(presets.size) { presets[it] in current }
-        AlertDialog.Builder(this)
-            .setTitle("Pick topics")
-            .setMultiChoiceItems(presets, checked) { _, which, isChecked -> checked[which] = isChecked }
-            .setPositiveButton("Add") { _, _ ->
-                val existing = topicField.text.toString().split(",").map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
-                presets.forEachIndexed { i, p ->
-                    if (checked[i] && existing.none { it.equals(p, true) }) existing.add(p)
-                }
-                topicField.setText(existing.joinToString(", "))
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun saveAndTestAi() {
-        saveFields()
-        if (prefs.apiKey.isBlank()) {
-            Toast.makeText(this, "Paste your API key first", Toast.LENGTH_LONG).show()
-            return
-        }
-        Toast.makeText(this, "Testing AI...", Toast.LENGTH_SHORT).show()
-        val main = Handler(Looper.getMainLooper())
-        Thread {
-            val article = ArticleRepo.fetch(applicationContext, prefs.pickTopic())
-            main.post {
-                val msg = if (article != null) {
-                    prefs.addArticle(article)
-                    "AI works. Sample: " + article.take(120) + "..."
-                } else {
-                    prefs.lastError.ifBlank { "AI test failed" }
-                }
-                AlertDialog.Builder(this).setMessage(msg).setPositiveButton("OK", null).show()
-                refreshStatus()
-            }
-        }.start()
-    }
-
     // ---------- tiny UI helpers ----------
 
     private fun text(s: String, size: Float, bold: Boolean = false) = TextView(this).apply {
@@ -221,4 +212,8 @@ class MainActivity : Activity() {
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val REQ_DOC = 42
+    }
 }
